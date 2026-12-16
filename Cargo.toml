@@ -1,0 +1,32 @@
+[package]
+name = "winoxide"
+version = "0.1.0"
+edition = "2021"
+description = "Utilitas GUI untuk membersihkan sampah, mengatur startup, dan menghapus bloatware Windows"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+sysinfo = { version = "0.33", default-features = false, features = ["system"] }
+walkdir = "2"
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_Security",
+    "Win32_System_Memory",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"
