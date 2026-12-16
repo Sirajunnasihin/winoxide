@@ -183,6 +183,18 @@ fn copy_tree(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Lepas tautan tanpa menyentuh isi targetnya.
+fn remove_link(p: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        fs::remove_dir(p) // RemoveDirectory pada junction hanya menghapus tautannya
+    }
+    #[cfg(not(windows))]
+    {
+        fs::remove_file(p)
+    }
+}
+
 #[cfg(windows)]
 fn make_junction(link: &Path, target: &Path) -> Result<(), String> {
     crate::sys::powershell(&format!(
@@ -257,7 +269,7 @@ pub fn do_move(src: &Path, dest_base: &Path) -> Result<String, String> {
         return Err(format!("Gagal membuat junction ({e}). Folder asli dipulihkan."));
     }
     if fs::read_dir(src).is_err() {
-        let _ = fs::remove_dir(src); // hanya menghapus tautan
+        let _ = remove_link(src);
         let _ = fs::rename(&old, src);
         let _ = fs::remove_dir_all(&dest);
         return Err("Junction tidak bisa dibaca. Folder asli dipulihkan.".into());
@@ -288,7 +300,7 @@ pub fn revert(src: &Path) -> Result<String, String> {
     if let Some(p) = running_in(&target) {
         return Err(format!("Program masih berjalan ({p}). Tutup dulu lalu coba lagi."));
     }
-    fs::remove_dir(src).map_err(|e| format!("Gagal melepas junction: {e}"))?; // hanya tautan
+    remove_link(src).map_err(|e| format!("Gagal melepas junction: {e}"))?;
     match copy_verified(&target, src) {
         Ok(stats) => {
             let tail = match fs::remove_dir_all(&target) {
@@ -392,6 +404,7 @@ mod tests {
         p
     }
 
+    #[cfg(windows)]
     #[test]
     fn allowed_rules() {
         let roots = vec![PathBuf::from(r"C:\Program Files"), PathBuf::from(r"C:\Program Files (x86)")];
@@ -405,6 +418,7 @@ mod tests {
         assert!(allowed_source(&roots, Path::new(r"C:\Program Files\Windows Defender")).is_err());
     }
 
+    #[cfg(windows)]
     #[test]
     fn icon_and_toplevel() {
         assert_eq!(icon_path(r#""C:\App\a.exe",0"#), Some(PathBuf::from(r"C:\App\a.exe")));
