@@ -16,6 +16,7 @@ Bahasa UI: Indonesia. GUI: `eframe`/`egui` 0.31 (sudah ada di Cargo.toml).
 | `src/startup.rs` | selesai + 2 tes |
 | `src/bloat.rs` | selesai + 3 tes |
 | `src/main.rs` GUI egui | selesai (5 tab), belum diuji manual di semua alur |
+| `src/mover.rs` (pindah folder program + junction, kembalikan, daftar dari registri Uninstall) | selesai + 4 tes (termasuk junction nyata di Windows) |
 | README, ikon (`assets/`, `build.rs` + winres), CI (`.github/workflows/ci.yml`) | selesai; manifest tidak dipakai |
 
 `cargo test` lulus di Linux (9 tes). Kode `cfg(windows)` di `sys.rs` BELUM pernah dikompilasi,
@@ -34,6 +35,7 @@ Tanda tangan API windows-sys 0.59 sudah dicek manual terhadap sumbernya
 - Startup: hanya menonaktifkan/mengaktifkan (reversibel), tidak pernah menghapus entri.
 - Bloatware: paket sistem dan framework tidak pernah ditawarkan. Opsional buat restore point.
 - Proses sistem tidak bisa diakhiri (`memory::PROTECTED`).
+- Pindah program (`mover.rs`): hanya folder tepat di bawah Program Files / Program Files (x86) / AppData\Local\Programs; komponen Windows/Microsoft ditolak; folder berisi junction/symlink ditolak; program yang sedang berjalan ditolak; salinan diverifikasi (jumlah file + byte) sebelum folder asli diganti junction; semua kegagalan memulihkan folder asli.
 - Jalankan sebagai user biasa secara default; tombol "Jalankan ulang sebagai Administrator"
   memakai `sys::relaunch_as_admin()` (tanpa manifest `requireAdministrator`).
 

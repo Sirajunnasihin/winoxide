@@ -76,6 +76,27 @@ fn firefox_dirs(profiles: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Kategori yang dipilih oleh tombol "Bersihkan cepat" (hanya file sementara).
+pub const QUICK_IDS: &[&str] = &["user_temp", "win_temp"];
+
+/// Folder Temp milik akun lain (bukan akun aktif, Public, atau profil bawaan).
+fn other_users_temp() -> Vec<PathBuf> {
+    let Some(me) = env_path("USERPROFILE") else { return vec![] };
+    let Some(users) = me.parent().map(Path::to_path_buf) else { return vec![] };
+    let skip = ["public", "default", "default user", "all users"];
+    let my_name = me.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    let Ok(rd) = fs::read_dir(&users) else { return vec![] };
+    rd.flatten()
+        .filter(|e| e.path().is_dir())
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().to_lowercase();
+            !skip.contains(&n.as_str()) && Some(&n) != my_name.as_ref()
+        })
+        .map(|e| e.path().join("AppData").join("Local").join("Temp"))
+        .filter(|p| p.is_dir())
+        .collect()
+}
+
 pub fn categories() -> Vec<Category> {
     let local = env_path("LOCALAPPDATA");
     let win = env_path("SystemRoot").or_else(|| env_path("WINDIR"));
@@ -159,6 +180,41 @@ pub fn categories() -> Vec<Category> {
             w("ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache")
                 .into_iter()
                 .collect(),
+        ),
+    });
+
+    v.push(Category {
+        id: "other_temp",
+        name: "File sementara akun pengguna lain",
+        desc: "Folder Temp milik akun lain di PC ini. Hanya bisa dibaca sebagai Administrator.",
+        admin: true,
+        default_on: false,
+        source: Source::Dirs(other_users_temp()),
+    });
+    v.push(Category {
+        id: "inet_cache",
+        name: "Cache internet Windows (INetCache)",
+        desc: "Cache bawaan Windows untuk komponen web lama. Dibuat ulang otomatis.",
+        admin: false,
+        default_on: false,
+        source: Source::Dirs(l("Microsoft\\Windows\\INetCache").into_iter().collect()),
+    });
+    v.push(Category {
+        id: "prefetch",
+        name: "Prefetch",
+        desc: "C:\\Windows\\Prefetch. Dibuat ulang Windows; peluncuran pertama program setelahnya bisa sedikit lebih lambat.",
+        admin: true,
+        default_on: false,
+        source: Source::Dirs(w("Prefetch").into_iter().collect()),
+    });
+    v.push(Category {
+        id: "win_logs",
+        name: "Log Windows lama (CBS dan Windows Update)",
+        desc: "Log servicing dan Windows Update. Hanya berguna untuk diagnosis masalah update.",
+        admin: true,
+        default_on: false,
+        source: Source::Dirs(
+            [w("Logs\\CBS"), w("Logs\\WindowsUpdate")].into_iter().flatten().collect(),
         ),
     });
 

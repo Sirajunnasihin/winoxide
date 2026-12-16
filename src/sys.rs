@@ -110,6 +110,22 @@ mod imp {
         }
     }
 
+    /// Ruang kosong (byte) pada drive yang memuat `path` (naik ke folder induk yang ada).
+    pub fn free_space(path: &std::path::Path) -> Option<u64> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        let mut p = path;
+        while !p.exists() {
+            p = p.parent()?;
+        }
+        let wide: Vec<u16> = p.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let mut avail = 0u64;
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, std::ptr::null_mut(), std::ptr::null_mut())
+        };
+        (ok != 0).then_some(avail)
+    }
+
     /// Kecilkan working set proses (halaman memori dipindah ke standby/pagefile).
     pub fn trim_working_set(pid: u32) -> bool {
         unsafe {
@@ -145,6 +161,9 @@ mod imp {
     }
     pub fn trim_working_set(_pid: u32) -> bool {
         false
+    }
+    pub fn free_space(_path: &std::path::Path) -> Option<u64> {
+        None
     }
 }
 

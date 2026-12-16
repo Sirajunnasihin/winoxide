@@ -4,6 +4,7 @@
 mod bloat;
 mod cleaner;
 mod memory;
+mod mover;
 mod startup;
 mod sys;
 
@@ -19,6 +20,7 @@ enum Tab {
     Memory,
     Startup,
     Bloat,
+    Move,
     Log,
 }
 
@@ -31,12 +33,15 @@ enum Msg {
     Startup(Vec<startup::Entry>),
     Bloat(Result<Vec<bloat::Package>, String>),
     BloatDone,
+    Programs(Vec<mover::Program>),
 }
 
 enum Confirm {
     Clean,
     Kill(String),
     Bloat,
+    Move(usize),
+    Revert(usize),
 }
 
 struct App {
@@ -74,6 +79,11 @@ struct App {
     selected: HashSet<String>,
     opt_provisioned: bool,
     opt_restore: bool,
+    // pindah program
+    programs: Vec<mover::Program>,
+    prog_loaded: bool,
+    prog_busy: bool,
+    dest_base: String,
     confirm: Option<Confirm>,
 }
 
@@ -127,6 +137,10 @@ impl App {
             selected: HashSet::new(),
             opt_provisioned: false,
             opt_restore: false,
+            programs: Vec::new(),
+            prog_loaded: false,
+            prog_busy: false,
+            dest_base: String::new(),
             confirm: None,
         };
         app.log("Winoxide dibuka");
@@ -297,6 +311,43 @@ impl App {
         });
     }
 
+    fn load_programs(&mut self) {
+        self.prog_busy = true;
+        self.spawn(|tx| {
+            let _ = tx.send(Msg::Programs(mover::list()));
+        });
+    }
+
+    fn start_move(&mut self, idx: usize) {
+        let Some(p) = self.programs.get(idx).cloned() else { return };
+        let base = std::path::PathBuf::from(self.dest_base.trim());
+        self.prog_busy = true;
+        self.log(&format!("Memindahkan '{}' ke {}", p.name, base.display()));
+        self.spawn(move |tx| {
+            let roots = mover::allowed_roots();
+            let m = match mover::allowed_source(&roots, &p.dir).and_then(|_| mover::do_move(&p.dir, &base)) {
+                Ok(msg) => format!("Pindah '{}': {msg}", p.name),
+                Err(e) => format!("Pindah '{}' gagal: {e}", p.name),
+            };
+            let _ = tx.send(Msg::Log(m));
+            let _ = tx.send(Msg::Programs(mover::list()));
+        });
+    }
+
+    fn start_revert(&mut self, idx: usize) {
+        let Some(p) = self.programs.get(idx).cloned() else { return };
+        self.prog_busy = true;
+        self.log(&format!("Mengembalikan '{}'", p.name));
+        self.spawn(move |tx| {
+            let m = match mover::revert(&p.dir) {
+                Ok(msg) => format!("Kembalikan '{}': {msg}", p.name),
+                Err(e) => format!("Kembalikan '{}' gagal: {e}", p.name),
+            };
+            let _ = tx.send(Msg::Log(m));
+            let _ = tx.send(Msg::Programs(mover::list()));
+        });
+    }
+
     fn poll(&mut self) {
         while let Ok(m) = self.rx.try_recv() {
             match m {
@@ -350,6 +401,11 @@ impl App {
                     }
                 }
                 Msg::BloatDone => self.log("Penghapusan paket selesai"),
+                Msg::Programs(v) => {
+                    self.programs = v;
+                    self.prog_busy = false;
+                    self.prog_loaded = true;
+                }
             }
         }
     }
@@ -375,6 +431,25 @@ impl App {
             Confirm::Kill(n) => format!(
                 "Akhiri semua proses '{n}'?\nPekerjaan yang belum disimpan di program itu akan hilang."
             ),
+            Confirm::Move(i) => match self.programs.get(*i) {
+                Some(p) => format!(
+                    "Pindahkan '{}' ({})?\n\nDari: {}\nKe:    {}\n\nFolder disalin dan diverifikasi, lalu folder lama diganti junction (tautan) ke lokasi baru sehingga shortcut dan uninstaller tetap jalan. Pastikan program sudah ditutup. Bila ada langkah yang gagal, folder asli dipulihkan.",
+                    p.name,
+                    sys::fmt_bytes(p.bytes),
+                    p.dir.display(),
+                    std::path::Path::new(self.dest_base.trim()).join(p.dir.file_name().unwrap_or_default()).display()
+                ),
+                None => String::new(),
+            },
+            Confirm::Revert(i) => match self.programs.get(*i) {
+                Some(p) => format!(
+                    "Kembalikan '{}' ke lokasi asal?\n\nJunction di {} dilepas, isi program disalin balik dari {} lalu folder di lokasi baru dihapus.",
+                    p.name,
+                    p.dir.display(),
+                    p.moved_to.as_ref().map(|t| t.display().to_string()).unwrap_or_default()
+                ),
+                None => String::new(),
+            },
             Confirm::Bloat => {
                 let names: Vec<String> = self
                     .packages
@@ -424,6 +499,16 @@ impl App {
         ui.horizontal(|ui| {
             if ui.add_enabled(!busy, egui::Button::new("Pindai")).clicked() {
                 self.start_scan();
+            }
+            if ui
+                .add_enabled(!busy, egui::Button::new("Bersihkan cepat (file sementara)"))
+                .on_hover_text("Hanya memilih kategori file sementara, lalu meminta konfirmasi.")
+                .clicked()
+            {
+                for i in 0..self.cats.len() {
+                    self.checked[i] = cleaner::QUICK_IDS.contains(&self.cats[i].id);
+                }
+                self.confirm = Some(Confirm::Clean);
             }
             let any = self.checked.iter().any(|c| *c);
             if ui
@@ -601,6 +686,70 @@ impl App {
         }
     }
 
+    fn ui_move(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("Pindahkan ke folder:");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.dest_base)
+                    .hint_text("mis. D:\\Programs")
+                    .desired_width(260.0),
+            );
+            if ui.add_enabled(!self.prog_busy, egui::Button::new("Muat ulang")).clicked() {
+                self.load_programs();
+            }
+            if self.prog_busy {
+                ui.spinner();
+                ui.label("Bekerja...");
+            }
+        });
+        ui.weak("Folder program disalin ke lokasi baru lalu diganti junction di lokasi lama, jadi shortcut dan uninstaller tetap jalan. Tutup programnya dulu. Hanya folder di Program Files / AppData\\Local\\Programs yang ditampilkan; komponen Windows tidak pernah.");
+        let dest_ok = {
+            let b = self.dest_base.trim();
+            let path = std::path::Path::new(b);
+            path.is_absolute() && !b.starts_with("\\\\")
+        };
+        if !self.dest_base.trim().is_empty() && !dest_ok {
+            ui.colored_label(egui::Color32::LIGHT_RED, "Tujuan harus path lokal absolut, mis. D:\\Programs");
+        }
+        ui.separator();
+        let mut action = None;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            egui::Grid::new("move_grid").striped(true).num_columns(4).show(ui, |ui| {
+                ui.strong("Program");
+                ui.strong("Ukuran");
+                ui.strong("Lokasi");
+                ui.label("");
+                ui.end_row();
+                for (i, p) in self.programs.iter().enumerate() {
+                    ui.label(&p.name);
+                    ui.label(sys::fmt_bytes(p.bytes));
+                    match &p.moved_to {
+                        Some(t) => ui.label(format!("{}  ->  {}", p.dir.display(), t.display())),
+                        None => ui.label(p.dir.display().to_string()),
+                    };
+                    let blocked = p.needs_admin && !self.admin;
+                    if p.moved_to.is_some() {
+                        let r = ui.add_enabled(!self.prog_busy && !blocked, egui::Button::new("Kembalikan"));
+                        if r.clicked() {
+                            action = Some(Confirm::Revert(i));
+                        }
+                    } else {
+                        let r = ui.add_enabled(!self.prog_busy && dest_ok && !blocked, egui::Button::new("Pindahkan"));
+                        if blocked {
+                            r.on_disabled_hover_text("Butuh Administrator");
+                        } else if r.clicked() {
+                            action = Some(Confirm::Move(i));
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+        if let Some(a) = action {
+            self.confirm = Some(a);
+        }
+    }
+
     fn ui_log(&mut self, ui: &mut egui::Ui) {
         if let Some(p) = log_path() {
             ui.weak(format!("File log: {}", p.display()));
@@ -628,6 +777,7 @@ impl eframe::App for App {
             }
             Tab::Startup if !self.startup_loaded && !self.startup_busy => self.load_startup(),
             Tab::Bloat if !self.bloat_loaded && !self.bloat_busy => self.load_bloat(),
+            Tab::Move if !self.prog_loaded && !self.prog_busy => self.load_programs(),
             _ => {}
         }
 
@@ -638,6 +788,7 @@ impl eframe::App for App {
                     (Tab::Memory, "Memori"),
                     (Tab::Startup, "Startup"),
                     (Tab::Bloat, "Bloatware"),
+                    (Tab::Move, "Pindah"),
                     (Tab::Log, "Log"),
                 ] {
                     ui.selectable_value(&mut self.tab, t, n);
@@ -663,6 +814,7 @@ impl eframe::App for App {
             Tab::Memory => self.ui_memory(ui),
             Tab::Startup => self.ui_startup(ui),
             Tab::Bloat => self.ui_bloat(ui),
+            Tab::Move => self.ui_move(ui),
             Tab::Log => self.ui_log(ui),
         });
 
@@ -694,6 +846,8 @@ impl eframe::App for App {
                         Confirm::Clean => self.start_clean(),
                         Confirm::Kill(n) => self.kill(n),
                         Confirm::Bloat => self.start_bloat_remove(),
+                        Confirm::Move(i) => self.start_move(i),
+                        Confirm::Revert(i) => self.start_revert(i),
                     }
                 }
             }
