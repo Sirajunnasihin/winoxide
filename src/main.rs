@@ -7,6 +7,7 @@ mod memory;
 mod mover;
 mod startup;
 mod sys;
+mod theme;
 
 use eframe::egui;
 use std::collections::HashSet;
@@ -467,126 +468,173 @@ impl App {
     }
 
     fn ui_cleaner(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label("Lewati file lebih baru dari");
-            ui.add(egui::Slider::new(&mut self.min_age_hours, 0..=168).suffix(" jam"));
+        theme::card(ui, |ui| {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label("Lewati file yang baru diubah");
+                    theme::hint(ui, "File lebih baru dari batas ini tidak disentuh.");
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add(egui::Slider::new(&mut self.min_age_hours, 0..=168).suffix(" jam"));
+                });
+            });
+            ui.add_space(8.0);
         });
-        ui.separator();
-        egui::ScrollArea::vertical().max_height(ui.available_height() - 90.0).show(ui, |ui| {
+        theme::section_title(ui, "Kategori");
+        theme::card(ui, |ui| {
             for i in 0..self.cats.len() {
+                if i > 0 {
+                    theme::divider(ui);
+                }
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.checked[i], self.cats[i].name);
-                    if self.cats[i].admin {
-                        ui.weak("(butuh Admin)");
-                    }
+                    ui.vertical(|ui| {
+                        ui.set_max_width((ui.available_width() - 190.0).max(160.0));
+                        ui.horizontal(|ui| {
+                            ui.label(self.cats[i].name);
+                            if self.cats[i].admin {
+                                theme::pill(ui, "Admin", theme::ORANGE);
+                            }
+                        });
+                        theme::hint(ui, self.cats[i].desc);
+                    });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        theme::toggle(ui, &mut self.checked[i]);
+                        ui.add_space(6.0);
                         match self.scans[i] {
-                            Some(s) => ui.label(format!("{} - {} file", sys::fmt_bytes(s.bytes), s.files)),
-                            None => ui.weak("..."),
-                        };
+                            Some(s) => {
+                                ui.label(format!("{}  ·  {} file", sys::fmt_bytes(s.bytes), s.files));
+                            }
+                            None => {
+                                ui.spinner();
+                            }
+                        }
                     });
                 });
-                ui.weak(self.cats[i].desc);
-                ui.add_space(4.0);
+                ui.add_space(8.0);
             }
         });
-        ui.separator();
+    }
+
+    fn bar_cleaner(&mut self, ui: &mut egui::Ui) {
         let total: u64 = (0..self.cats.len())
             .filter(|i| self.checked[*i])
             .filter_map(|i| self.scans[i].map(|s| s.bytes))
             .sum();
         let busy = self.scanning || self.cleaning;
+        let any = self.checked.iter().any(|c| *c);
         ui.horizontal(|ui| {
-            if ui.add_enabled(!busy, egui::Button::new("Pindai")).clicked() {
-                self.start_scan();
-            }
-            if ui
-                .add_enabled(!busy, egui::Button::new("Bersihkan cepat (file sementara)"))
-                .on_hover_text("Hanya memilih kategori file sementara, lalu meminta konfirmasi.")
-                .clicked()
-            {
-                for i in 0..self.cats.len() {
-                    self.checked[i] = cleaner::QUICK_IDS.contains(&self.cats[i].id);
-                }
-                self.confirm = Some(Confirm::Clean);
-            }
-            let any = self.checked.iter().any(|c| *c);
-            if ui
-                .add_enabled(!busy && any, egui::Button::new(format!("Bersihkan ({})", sys::fmt_bytes(total))))
-                .clicked()
-            {
-                self.confirm = Some(Confirm::Clean);
-            }
             if busy {
                 ui.spinner();
                 ui.label(if self.cleaning { "Membersihkan..." } else { "Memindai..." });
+            } else if let Some(r) = self.last_clean {
+                theme::hint(
+                    ui,
+                    format!(
+                        "Terakhir: dibebaskan {}, dihapus {} file, gagal {}",
+                        sys::fmt_bytes(r.freed),
+                        r.removed,
+                        r.failed
+                    ),
+                );
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::primary(ui, &format!("Bersihkan  {}", sys::fmt_bytes(total)), !busy && any) {
+                    self.confirm = Some(Confirm::Clean);
+                }
+                if theme::secondary_button(ui, "Bersihkan cepat", !busy) {
+                    for i in 0..self.cats.len() {
+                        self.checked[i] = cleaner::QUICK_IDS.contains(&self.cats[i].id);
+                    }
+                    self.confirm = Some(Confirm::Clean);
+                }
+                if theme::secondary_button(ui, "Pindai ulang", !busy) {
+                    self.start_scan();
+                }
+            });
         });
-        if let Some(r) = self.last_clean {
-            ui.label(format!(
-                "Terakhir: dibebaskan {}, dihapus {} file, gagal {}",
-                sys::fmt_bytes(r.freed),
-                r.removed,
-                r.failed
-            ));
-        }
     }
 
     fn ui_memory(&mut self, ui: &mut egui::Ui) {
         let m = self.mem;
         let frac = if m.total > 0 { m.used as f32 / m.total as f32 } else { 0.0 };
-        ui.label("RAM");
-        ui.add(egui::ProgressBar::new(frac).text(format!(
-            "{} / {} (tersedia {})",
-            sys::fmt_bytes(m.used),
-            sys::fmt_bytes(m.total),
-            sys::fmt_bytes(m.available)
-        )));
-        if m.swap_total > 0 {
-            ui.label("Swap / pagefile");
-            ui.add(
-                egui::ProgressBar::new(m.swap_used as f32 / m.swap_total as f32).text(format!(
-                    "{} / {}",
-                    sys::fmt_bytes(m.swap_used),
-                    sys::fmt_bytes(m.swap_total)
-                )),
+        theme::card(ui, |ui| {
+            ui.add_space(10.0);
+            theme::meter(
+                ui,
+                "RAM",
+                frac,
+                &format!(
+                    "{} dari {}  ·  tersedia {}",
+                    sys::fmt_bytes(m.used),
+                    sys::fmt_bytes(m.total),
+                    sys::fmt_bytes(m.available)
+                ),
             );
-        }
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            if ui.add_enabled(!self.optimizing, egui::Button::new("Optimalkan RAM")).clicked() {
-                self.start_optimize();
+            if m.swap_total > 0 {
+                ui.add_space(10.0);
+                theme::meter(
+                    ui,
+                    "Swap / pagefile",
+                    m.swap_used as f32 / m.swap_total as f32,
+                    &format!("{} dari {}", sys::fmt_bytes(m.swap_used), sys::fmt_bytes(m.swap_total)),
+                );
             }
-            if self.optimizing {
-                ui.spinner();
-            }
-        });
-        ui.weak("Catatan jujur: ini hanya memindahkan halaman memori yang jarang dipakai ke standby. Efeknya sementara; memori terisi lagi saat program aktif. Yang benar-benar membantu adalah menutup program yang berat.");
-        if let Some(r) = self.last_opt {
-            ui.label(format!(
-                "Hasil: {} proses dipangkas, tersedia {} -> {}",
-                r.trimmed,
-                sys::fmt_bytes(r.avail_before),
-                sys::fmt_bytes(r.avail_after)
-            ));
-        }
-        ui.separator();
-        ui.strong("15 program teratas berdasarkan memori");
-        let mut kill = None;
-        egui::Grid::new("mem_grid").striped(true).num_columns(4).show(ui, |ui| {
-            ui.strong("Nama");
-            ui.strong("Jumlah");
-            ui.strong("Memori");
-            ui.label("");
-            ui.end_row();
-            for g in &self.groups {
-                ui.label(&g.name);
-                ui.label(g.count.to_string());
-                ui.label(sys::fmt_bytes(g.mem));
-                if ui.add_enabled(!g.protected, egui::Button::new("Akhiri")).clicked() {
-                    kill = Some(g.name.clone());
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if theme::primary(ui, "Optimalkan RAM", !self.optimizing) {
+                    self.start_optimize();
                 }
-                ui.end_row();
+                if self.optimizing {
+                    ui.spinner();
+                }
+                if let Some(r) = self.last_opt {
+                    theme::hint(
+                        ui,
+                        format!(
+                            "{} proses dipangkas, tersedia {} -> {}",
+                            r.trimmed,
+                            sys::fmt_bytes(r.avail_before),
+                            sys::fmt_bytes(r.avail_after)
+                        ),
+                    );
+                }
+            });
+            ui.add_space(8.0);
+            theme::hint(
+                ui,
+                "Catatan jujur: ini hanya memindahkan halaman memori yang jarang dipakai ke standby. Efeknya sementara; memori terisi lagi saat program aktif. Yang benar-benar membantu adalah menutup program yang berat.",
+            );
+            ui.add_space(10.0);
+        });
+        theme::section_title(ui, "15 program teratas berdasarkan memori");
+        let mut kill = None;
+        theme::card(ui, |ui| {
+            if self.groups.is_empty() {
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Memuat...");
+                });
+                ui.add_space(12.0);
+            }
+            for (i, g) in self.groups.iter().enumerate() {
+                if i > 0 {
+                    theme::divider(ui);
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(&g.name);
+                    theme::pill(ui, &format!("{} proses", g.count), theme::ACCENT);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::secondary_button(ui, "Akhiri", !g.protected) {
+                            kill = Some(g.name.clone());
+                        }
+                        ui.label(sys::fmt_bytes(g.mem));
+                    });
+                });
+                ui.add_space(6.0);
             }
         });
         if let Some(n) = kill {
@@ -596,40 +644,56 @@ impl App {
 
     fn ui_startup(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            if ui.add_enabled(!self.startup_busy, egui::Button::new("Muat ulang")).clicked() {
+            if theme::secondary_button(ui, "Muat ulang", !self.startup_busy) {
                 self.load_startup();
             }
             if self.startup_busy {
                 ui.spinner();
             }
         });
-        ui.weak("Hanya menonaktifkan/mengaktifkan (bisa dibalik); entri tidak pernah dihapus. Entri 'mesin' butuh Administrator.");
-        ui.separator();
+        theme::hint(
+            ui,
+            "Hanya menonaktifkan/mengaktifkan (bisa dibalik); entri tidak pernah dihapus. Entri 'mesin' butuh Administrator.",
+        );
+        ui.add_space(10.0);
         let mut action = None;
-        egui::ScrollArea::both().show(ui, |ui| {
-            egui::Grid::new("startup_grid").striped(true).num_columns(5).show(ui, |ui| {
-                ui.strong("Status");
-                ui.strong("Nama");
-                ui.strong("Sumber");
-                ui.strong("Perintah");
-                ui.label("");
-                ui.end_row();
-                for e in &self.entries {
-                    ui.label(if e.enabled { "Aktif" } else { "Nonaktif" });
-                    ui.label(&e.name);
-                    ui.label(e.source_label);
-                    ui.label(&e.command);
-                    let blocked = e.needs_admin && !self.admin;
-                    let text = if e.enabled { "Nonaktifkan" } else { "Aktifkan" };
-                    let r = ui.add_enabled(!blocked && !self.startup_busy, egui::Button::new(text));
-                    if blocked {
-                        r.on_disabled_hover_text("Butuh Administrator");
-                    } else if r.clicked() {
-                        action = Some((e.clone(), !e.enabled));
-                    }
-                    ui.end_row();
+        theme::card(ui, |ui| {
+            if self.entries.is_empty() {
+                ui.add_space(12.0);
+                ui.label(if self.startup_busy { "Memuat..." } else { "Tidak ada entri startup." });
+                ui.add_space(12.0);
+            }
+            for (i, e) in self.entries.iter().enumerate() {
+                if i > 0 {
+                    theme::divider(ui);
                 }
-            });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_max_width((ui.available_width() - 90.0).max(160.0));
+                        ui.horizontal(|ui| {
+                            ui.label(&e.name);
+                            theme::pill(ui, e.source_label, theme::ACCENT);
+                            if e.needs_admin {
+                                theme::pill(ui, "Admin", theme::ORANGE);
+                            }
+                        });
+                        ui.add(egui::Label::new(egui::RichText::new(&e.command).size(12.0).weak()).truncate());
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let blocked = e.needs_admin && !self.admin;
+                        let mut on = e.enabled;
+                        let r = ui.add_enabled_ui(!blocked && !self.startup_busy, |ui| theme::toggle(ui, &mut on));
+                        if r.inner.changed() {
+                            action = Some((e.clone(), on));
+                        }
+                        if blocked {
+                            r.response.on_disabled_hover_text("Butuh Administrator");
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+            }
         });
         if let Some((e, en)) = action {
             self.set_startup(e, en);
@@ -638,112 +702,177 @@ impl App {
 
     fn ui_bloat(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            if ui.add_enabled(!self.bloat_busy, egui::Button::new("Muat ulang")).clicked() {
+            if theme::secondary_button(ui, "Muat ulang", !self.bloat_busy) {
                 self.load_bloat();
             }
-            ui.checkbox(&mut self.show_all, "Tampilkan semua (lanjutan)");
             if self.bloat_busy {
                 ui.spinner();
                 ui.label("Bekerja (PowerShell butuh beberapa detik)...");
             }
         });
         if let Some(e) = &self.bloat_error {
-            ui.colored_label(egui::Color32::LIGHT_RED, e);
+            ui.colored_label(theme::DANGER, e);
         }
-        ui.horizontal(|ui| {
-            ui.add_enabled(self.admin, egui::Checkbox::new(&mut self.opt_provisioned, "Hapus juga paket provisioned (Admin)"));
-            ui.add_enabled(self.admin, egui::Checkbox::new(&mut self.opt_restore, "Buat restore point dulu (Admin)"));
-        });
-        ui.separator();
-        egui::ScrollArea::vertical().max_height(ui.available_height() - 40.0).show(ui, |ui| {
-            let mut last = None;
-            for p in &self.packages {
-                if p.tier == bloat::Tier::Other && !self.show_all {
-                    continue;
+        ui.add_space(10.0);
+        theme::card(ui, |ui| {
+            let rows: [(&str, &str, bool); 3] = [
+                ("Tampilkan semua (lanjutan)", "Termasuk aplikasi pihak ketiga yang tidak dikenal.", true),
+                ("Hapus juga paket provisioned", "Agar tidak kembali untuk akun baru. Butuh Administrator.", self.admin),
+                ("Buat restore point dulu", "Butuh Administrator dan System Protection aktif.", self.admin),
+            ];
+            for (i, (name, desc, enabled)) in rows.iter().enumerate() {
+                if i > 0 {
+                    theme::divider(ui);
                 }
-                if last != Some(p.tier) {
-                    ui.add_space(6.0);
-                    ui.strong(p.tier.label());
-                    last = Some(p.tier);
-                }
-                let mut on = self.selected.contains(&p.full_name);
-                if ui.checkbox(&mut on, &p.name).changed() {
-                    if on {
-                        self.selected.insert(p.full_name.clone());
-                    } else {
-                        self.selected.remove(&p.full_name);
-                    }
-                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(*name);
+                        theme::hint(ui, *desc);
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let flag = match i {
+                            0 => &mut self.show_all,
+                            1 => &mut self.opt_provisioned,
+                            _ => &mut self.opt_restore,
+                        };
+                        ui.add_enabled_ui(*enabled, |ui| theme::toggle(ui, flag));
+                    });
+                });
+                ui.add_space(8.0);
             }
         });
-        ui.separator();
-        let n = self.selected.len();
-        if ui
-            .add_enabled(n > 0 && !self.bloat_busy, egui::Button::new(format!("Hapus terpilih ({n})")))
-            .clicked()
-        {
-            self.confirm = Some(Confirm::Bloat);
+
+        let mut groups: Vec<(bloat::Tier, Vec<usize>)> = Vec::new();
+        for (i, p) in self.packages.iter().enumerate() {
+            if p.tier == bloat::Tier::Other && !self.show_all {
+                continue;
+            }
+            match groups.last_mut() {
+                Some((t, v)) if *t == p.tier => v.push(i),
+                _ => groups.push((p.tier, vec![i])),
+            }
+        }
+        if groups.is_empty() && !self.bloat_busy {
+            theme::hint(ui, "Tidak ada paket untuk ditampilkan.");
+        }
+        for (tier, idx) in groups {
+            theme::section_title(ui, tier.label());
+            theme::card(ui, |ui| {
+                for (n, i) in idx.iter().enumerate() {
+                    if n > 0 {
+                        theme::divider(ui);
+                    }
+                    let p = &self.packages[*i];
+                    let mut on = self.selected.contains(&p.full_name);
+                    ui.add_space(6.0);
+                    if ui.checkbox(&mut on, &p.name).changed() {
+                        if on {
+                            self.selected.insert(p.full_name.clone());
+                        } else {
+                            self.selected.remove(&p.full_name);
+                        }
+                    }
+                    ui.add_space(6.0);
+                }
+            });
         }
     }
 
-    fn ui_move(&mut self, ui: &mut egui::Ui) {
+    fn bar_bloat(&mut self, ui: &mut egui::Ui) {
+        let n = self.selected.len();
         ui.horizontal(|ui| {
-            ui.label("Pindahkan ke folder:");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.dest_base)
-                    .hint_text("mis. D:\\Programs")
-                    .desired_width(260.0),
-            );
-            if ui.add_enabled(!self.prog_busy, egui::Button::new("Muat ulang")).clicked() {
-                self.load_programs();
-            }
-            if self.prog_busy {
-                ui.spinner();
-                ui.label("Bekerja...");
-            }
+            theme::hint(ui, format!("{n} aplikasi dipilih"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::danger(ui, &format!("Hapus terpilih ({n})"), n > 0 && !self.bloat_busy) {
+                    self.confirm = Some(Confirm::Bloat);
+                }
+            });
         });
-        ui.weak("Folder program disalin ke lokasi baru lalu diganti junction di lokasi lama, jadi shortcut dan uninstaller tetap jalan. Tutup programnya dulu. Hanya folder di Program Files / AppData\\Local\\Programs yang ditampilkan; komponen Windows tidak pernah.");
+    }
+
+    fn ui_move(&mut self, ui: &mut egui::Ui) {
         let dest_ok = {
             let b = self.dest_base.trim();
             let path = std::path::Path::new(b);
             path.is_absolute() && !b.starts_with("\\\\")
         };
-        if !self.dest_base.trim().is_empty() && !dest_ok {
-            ui.colored_label(egui::Color32::LIGHT_RED, "Tujuan harus path lokal absolut, mis. D:\\Programs");
-        }
-        ui.separator();
-        let mut action = None;
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::Grid::new("move_grid").striped(true).num_columns(4).show(ui, |ui| {
-                ui.strong("Program");
-                ui.strong("Ukuran");
-                ui.strong("Lokasi");
-                ui.label("");
-                ui.end_row();
-                for (i, p) in self.programs.iter().enumerate() {
-                    ui.label(&p.name);
-                    ui.label(sys::fmt_bytes(p.bytes));
-                    match &p.moved_to {
-                        Some(t) => ui.label(format!("{}  ->  {}", p.dir.display(), t.display())),
-                        None => ui.label(p.dir.display().to_string()),
-                    };
-                    let blocked = p.needs_admin && !self.admin;
-                    if p.moved_to.is_some() {
-                        let r = ui.add_enabled(!self.prog_busy && !blocked, egui::Button::new("Kembalikan"));
-                        if r.clicked() {
-                            action = Some(Confirm::Revert(i));
-                        }
-                    } else {
-                        let r = ui.add_enabled(!self.prog_busy && dest_ok && !blocked, egui::Button::new("Pindahkan"));
-                        if blocked {
-                            r.on_disabled_hover_text("Butuh Administrator");
-                        } else if r.clicked() {
-                            action = Some(Confirm::Move(i));
-                        }
-                    }
-                    ui.end_row();
+        theme::card(ui, |ui| {
+            ui.add_space(10.0);
+            ui.label("Pindahkan ke folder");
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.dest_base)
+                        .hint_text("mis. D:\\Programs")
+                        .desired_width((ui.available_width() - 110.0).max(120.0)),
+                );
+                if theme::secondary_button(ui, "Muat ulang", !self.prog_busy) {
+                    self.load_programs();
+                }
+                if self.prog_busy {
+                    ui.spinner();
                 }
             });
+            if !self.dest_base.trim().is_empty() && !dest_ok {
+                ui.colored_label(theme::DANGER, "Tujuan harus path lokal absolut, mis. D:\\Programs");
+            }
+            ui.add_space(4.0);
+            theme::hint(
+                ui,
+                "Folder program disalin ke lokasi baru lalu diganti junction di lokasi lama, jadi shortcut dan uninstaller tetap jalan. Tutup programnya dulu. Hanya folder di Program Files / AppData\\Local\\Programs yang ditampilkan; komponen Windows tidak pernah.",
+            );
+            ui.add_space(10.0);
+        });
+        let mut action = None;
+        theme::card(ui, |ui| {
+            if self.programs.is_empty() {
+                ui.add_space(12.0);
+                ui.label(if self.prog_busy { "Memuat..." } else { "Tidak ada program yang bisa dipindahkan." });
+                ui.add_space(12.0);
+            }
+            for (i, p) in self.programs.iter().enumerate() {
+                if i > 0 {
+                    theme::divider(ui);
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_max_width((ui.available_width() - 130.0).max(160.0));
+                        ui.horizontal(|ui| {
+                            ui.label(&p.name);
+                            theme::pill(ui, &sys::fmt_bytes(p.bytes), theme::ACCENT);
+                            if p.moved_to.is_some() {
+                                theme::pill(ui, "Dipindah", theme::GREEN);
+                            }
+                        });
+                        let loc = match &p.moved_to {
+                            Some(t) => format!("{}  ->  {}", p.dir.display(), t.display()),
+                            None => p.dir.display().to_string(),
+                        };
+                        ui.add(egui::Label::new(egui::RichText::new(loc).size(12.0).weak()).truncate());
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let blocked = p.needs_admin && !self.admin;
+                        if p.moved_to.is_some() {
+                            if theme::secondary_button(ui, "Kembalikan", !self.prog_busy && !blocked) {
+                                action = Some(Confirm::Revert(i));
+                            }
+                        } else {
+                            let r = ui
+                                .add_enabled(
+                                    !self.prog_busy && dest_ok && !blocked,
+                                    egui::Button::new("Pindahkan").min_size(egui::vec2(0.0, 28.0)),
+                                );
+                            if blocked {
+                                r.on_disabled_hover_text("Butuh Administrator");
+                            } else if r.clicked() {
+                                action = Some(Confirm::Move(i));
+                            }
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+            }
         });
         if let Some(a) = action {
             self.confirm = Some(a);
@@ -752,13 +881,75 @@ impl App {
 
     fn ui_log(&mut self, ui: &mut egui::Ui) {
         if let Some(p) = log_path() {
-            ui.weak(format!("File log: {}", p.display()));
+            theme::hint(ui, format!("File log: {}", p.display()));
+            ui.add_space(6.0);
         }
-        egui::ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
-            for l in &self.log {
-                ui.label(l);
-            }
+        egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+            theme::card(ui, |ui| {
+                ui.add_space(8.0);
+                for l in &self.log {
+                    ui.label(egui::RichText::new(l).monospace());
+                }
+                ui.add_space(8.0);
+            });
         });
+    }
+
+    fn ui_sidebar(&mut self, ui: &mut egui::Ui) {
+        let full = ui.max_rect();
+        theme::drag_region(ui, egui::Rect::from_min_size(full.min, egui::vec2(full.width(), 56.0)));
+        ui.add_space(20.0);
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            theme::traffic_lights(ui);
+        });
+        ui.add_space(22.0);
+        let items = [
+            (Tab::Cleaner, "Pembersih", "P", egui::Color32::from_rgb(10, 132, 255)),
+            (Tab::Memory, "Memori", "M", egui::Color32::from_rgb(48, 176, 199)),
+            (Tab::Startup, "Startup", "S", egui::Color32::from_rgb(255, 159, 10)),
+            (Tab::Bloat, "Bloatware", "B", egui::Color32::from_rgb(255, 69, 58)),
+            (Tab::Move, "Pindah Program", ">", egui::Color32::from_rgb(94, 92, 230)),
+            (Tab::Log, "Log", "L", egui::Color32::from_rgb(142, 142, 147)),
+        ];
+        ui.spacing_mut().item_spacing.y = 3.0;
+        for (t, name, glyph, color) in items {
+            if theme::nav_item(ui, self.tab == t, color, glyph, name).clicked() {
+                self.tab = t;
+            }
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.add_space(16.0);
+            if !self.admin {
+                let r = ui.add_sized([ui.available_width(), 30.0], egui::Button::new("Jalankan sebagai Admin"));
+                if r.clicked() {
+                    match sys::relaunch_as_admin() {
+                        Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+                        Err(e) => self.log(&format!("Gagal menjalankan ulang sebagai Admin: {e}")),
+                    }
+                }
+                ui.add_space(4.0);
+            }
+            ui.horizontal(|ui| {
+                ui.add_space(4.0);
+                if self.admin {
+                    theme::pill(ui, "Administrator", theme::GREEN);
+                } else {
+                    theme::pill(ui, "Pengguna biasa", egui::Color32::from_gray(140));
+                }
+            });
+        });
+    }
+
+    fn page_header(&self) -> (&'static str, &'static str) {
+        match self.tab {
+            Tab::Cleaner => ("Pembersih", "Hapus file sementara dan sampah dengan aman."),
+            Tab::Memory => ("Memori", "Pantau RAM dan program yang paling boros."),
+            Tab::Startup => ("Startup", "Atur program yang berjalan saat Windows menyala."),
+            Tab::Bloat => ("Bloatware", "Hapus aplikasi bawaan dan OEM yang tidak dibutuhkan."),
+            Tab::Move => ("Pindah Program", "Pindahkan program ke drive lain tanpa merusak shortcut."),
+            Tab::Log => ("Log", "Riwayat semua aksi Winoxide."),
+        }
     }
 }
 
@@ -781,63 +972,86 @@ impl eframe::App for App {
             _ => {}
         }
 
-        egui::TopBottomPanel::top("top").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                for (t, n) in [
-                    (Tab::Cleaner, "Pembersih"),
-                    (Tab::Memory, "Memori"),
-                    (Tab::Startup, "Startup"),
-                    (Tab::Bloat, "Bloatware"),
-                    (Tab::Move, "Pindah"),
-                    (Tab::Log, "Log"),
-                ] {
-                    ui.selectable_value(&mut self.tab, t, n);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if self.admin {
-                        ui.colored_label(egui::Color32::LIGHT_GREEN, "Administrator");
-                    } else {
-                        ui.label("Pengguna biasa");
-                        if ui.button("Jalankan ulang sebagai Administrator").clicked() {
-                            match sys::relaunch_as_admin() {
-                                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                                Err(e) => self.log(&format!("Gagal menjalankan ulang sebagai Admin: {e}")),
-                            }
-                        }
-                    }
-                });
-            });
-        });
+        let dark = ctx.style().visuals.dark_mode;
+        egui::SidePanel::left("nav")
+            .exact_width(220.0)
+            .resizable(false)
+            .frame(egui::Frame::new().fill(theme::sidebar_bg(dark)).inner_margin(egui::Margin::symmetric(12, 0)))
+            .show(ctx, |ui| self.ui_sidebar(ui));
 
-        egui::CentralPanel::default().show(ctx, |ui| match self.tab {
-            Tab::Cleaner => self.ui_cleaner(ui),
-            Tab::Memory => self.ui_memory(ui),
-            Tab::Startup => self.ui_startup(ui),
-            Tab::Bloat => self.ui_bloat(ui),
-            Tab::Move => self.ui_move(ui),
-            Tab::Log => self.ui_log(ui),
-        });
+        if matches!(self.tab, Tab::Cleaner | Tab::Bloat) {
+            egui::TopBottomPanel::bottom("action_bar")
+                .frame(
+                    egui::Frame::new()
+                        .fill(theme::content_bg(dark))
+                        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_gray(if dark { 50 } else { 220 })))
+                        .inner_margin(egui::Margin::symmetric(28, 12)),
+                )
+                .show(ctx, |ui| match self.tab {
+                    Tab::Cleaner => self.bar_cleaner(ui),
+                    _ => self.bar_bloat(ui),
+                });
+        }
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(theme::content_bg(dark)).inner_margin(egui::Margin::symmetric(28, 0)))
+            .show(ctx, |ui| {
+                let full = ui.max_rect();
+                theme::drag_region(
+                    ui,
+                    egui::Rect::from_min_size(
+                        egui::pos2(full.left() - 28.0, full.top()),
+                        egui::vec2(full.width() + 56.0, 80.0),
+                    ),
+                );
+                let (title, sub) = self.page_header();
+                theme::page_title(ui, title, sub);
+                if self.tab == Tab::Log {
+                    self.ui_log(ui);
+                } else {
+                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        match self.tab {
+                            Tab::Cleaner => self.ui_cleaner(ui),
+                            Tab::Memory => self.ui_memory(ui),
+                            Tab::Startup => self.ui_startup(ui),
+                            Tab::Bloat => self.ui_bloat(ui),
+                            Tab::Move => self.ui_move(ui),
+                            Tab::Log => {}
+                        }
+                        ui.add_space(8.0);
+                    });
+                }
+            });
 
         // Dialog konfirmasi untuk semua aksi destruktif.
         let mut decision = None;
         if let Some(c) = &self.confirm {
             let text = self.confirm_text(c);
-            egui::Window::new("Konfirmasi")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(text);
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Lanjutkan").clicked() {
-                            decision = Some(true);
-                        }
-                        if ui.button("Batal").clicked() {
-                            decision = Some(false);
-                        }
-                    });
+            let destructive = matches!(c, Confirm::Clean | Confirm::Kill(_) | Confirm::Bloat);
+            let modal = egui::Modal::new(egui::Id::new("confirm")).show(ctx, |ui| {
+                ui.set_width(420.0);
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new("Konfirmasi").size(18.0).strong());
+                ui.add_space(6.0);
+                ui.label(text);
+                ui.add_space(14.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let ok = if destructive {
+                        theme::danger(ui, "Lanjutkan", true)
+                    } else {
+                        theme::primary(ui, "Lanjutkan", true)
+                    };
+                    if ok {
+                        decision = Some(true);
+                    }
+                    if theme::secondary_button(ui, "Batal", true) {
+                        decision = Some(false);
+                    }
                 });
+            });
+            if modal.should_close() && decision.is_none() {
+                decision = Some(false);
+            }
         }
         if let Some(yes) = decision {
             if let Some(c) = self.confirm.take() {
@@ -858,9 +1072,18 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([900.0, 640.0])
-            .with_min_inner_size([760.0, 520.0]),
+            .with_title("Winoxide")
+            .with_decorations(false)
+            .with_inner_size([980.0, 680.0])
+            .with_min_inner_size([820.0, 560.0]),
         ..Default::default()
     };
-    eframe::run_native("Winoxide", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    eframe::run_native(
+        "Winoxide",
+        options,
+        Box::new(|cc| {
+            theme::install(&cc.egui_ctx);
+            Ok(Box::new(App::new(cc)))
+        }),
+    )
 }

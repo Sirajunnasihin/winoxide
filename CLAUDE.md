@@ -15,6 +15,7 @@ Bahasa UI: Indonesia. GUI: `eframe`/`egui` 0.31 (sudah ada di Cargo.toml).
 | `src/memory.rs` (statistik RAM, grup proses, optimize, kill_by_name) | selesai + 3 tes |
 | `src/startup.rs` | selesai + 2 tes |
 | `src/bloat.rs` | selesai + 3 tes |
+| `src/theme.rs` (tema macOS: terang/gelap mengikuti sistem, kartu, saklar, sidebar, tombol traffic-light; jendela tanpa dekorasi bawaan) | selesai |
 | `src/main.rs` GUI egui | selesai (5 tab), belum diuji manual di semua alur |
 | `src/mover.rs` (pindah folder program + junction, kembalikan, daftar dari registri Uninstall) | selesai + 4 tes (termasuk junction nyata di Windows) |
 | README, ikon (`assets/`, `build.rs` + winres), CI (`.github/workflows/ci.yml`) | selesai; manifest tidak dipakai |
